@@ -8,6 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 MODE=${1:?usage: $0 pilot | main K}
+if [[ $MODE == main ]]; then K=${2:?usage: $0 main K}; fi
 JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 GPUS=$(nvidia-smi -L 2>/dev/null | wc -l || true)
 export OMP_NUM_THREADS=1  # one thread per run; parallel runs do the rest
@@ -19,7 +20,6 @@ jobs() {
       for s in 0 1; do echo "--K $K --steps 50000 --bonus none --seed $s"; done
     done
   else
-    K=${2:?usage: $0 main K}
     for s in 0 1 2 3 4; do
       echo "--K $K --bonus auto --seed $s"
       echo "--K $K --bonus fixed --lam 1.0 --seed $s"
