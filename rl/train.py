@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from rl.calibration import CalibrationLog
 from rl.ensemble import Ensemble
 from rl.envs import UPRIGHT_COS, make_env
 from rl.sac import SAC, ReplayBuffer
@@ -64,6 +65,8 @@ def train(args) -> Path:
     log.writerow(["step", "eval_return", "eval_upright_frac", "alpha1", "alpha2",
                   "mean_info_gain", "ensemble_mse"])
     info_gains, model_losses = [], []  # since the last evaluation
+    if use_bonus:
+        calibration = CalibrationLog(args.out / f"{name}_calib.npz", args.K, args.seed)
 
     obs, _ = env.reset(seed=args.seed)
     start = time.time()
@@ -105,6 +108,11 @@ def train(args) -> Path:
                   f"alpha1 {agent.alpha:.3f}  info gain {ig:6.2f}  model mse {mse:.4f}  "
                   f"({time.time() - start:.0f}s)", flush=True)
 
+        if use_bonus and step > args.warmup and step % args.calib_every == 0:
+            res = calibration(step, agent, ensemble)
+            print(f"  calibration: rho uniform {res['uniform']['rho']:.2f}, "
+                  f"on-policy {res['policy']['rho']:.2f}", flush=True)
+
     log_file.close()
     np.savez(args.out / f"{name}_obs.npz", obs=buffer.obs[:buffer.n])
     return log_path
@@ -123,6 +131,7 @@ def main() -> None:
     p.add_argument("--batch-size", type=int, default=256)
     p.add_argument("--eval-every", type=int, default=5_000)
     p.add_argument("--eval-episodes", type=int, default=5)
+    p.add_argument("--calib-every", type=int, default=10_000)
     p.add_argument("--out", type=Path, default=Path("results/phase2"))
     train(p.parse_args())
 
