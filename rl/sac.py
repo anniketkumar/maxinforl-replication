@@ -77,9 +77,17 @@ class ReplayBuffer:
 
 
 class SAC:
+    """SAC, optionally with an intrinsic critic for the information-gain bonus.
+
+    With intrinsic=True the actor maximises Q_ext + w * Q_int + alpha * entropy,
+    where w is the bonus weight (bonus_weight).
+    """
+
     def __init__(self, obs_dim: int, act_dim: int, device: torch.device,
+                 intrinsic: bool = False, bonus_weight: float = 0.0,
                  gamma: float = 0.99, tau: float = 0.005, lr_actor: float = 3e-4,
-                 lr_critic: float = 1e-3, lr_alpha: float = 3e-4):
+                 lr_critic: float = 1e-3, lr_alpha: float = 3e-4,
+                 int_std_momentum: float = 0.99):
         self.gamma, self.tau = gamma, tau
         self.actor = Actor(obs_dim, act_dim).to(device)
         self.critic = TwinQ(obs_dim, act_dim).to(device)
@@ -90,6 +98,15 @@ class SAC:
         self.actor_opt = torch.optim.Adam(self.actor.parameters(), lr=lr_actor)
         self.critic_opt = torch.optim.Adam(self.critic.parameters(), lr=lr_critic)
         self.alpha_opt = torch.optim.Adam([self.log_alpha], lr=lr_alpha)
+
+        self.intrinsic = intrinsic
+        self.bonus_weight = bonus_weight
+        if intrinsic:
+            self.critic_int = TwinQ(obs_dim, act_dim).to(device)
+            self.critic_int_targ = copy.deepcopy(self.critic_int).requires_grad_(False)
+            self.critic_int_opt = torch.optim.Adam(self.critic_int.parameters(), lr=lr_critic)
+            self.int_std = None  # running std of the raw bonus
+            self.int_std_momentum = int_std_momentum
 
     @property
     def alpha(self) -> float:
@@ -102,23 +119,44 @@ class SAC:
         a, _, a_det = self.actor(obs)
         return (a_det if deterministic else a)[0].cpu().numpy()
 
-    def update_critic(self, b: dict) -> float:
+    @staticmethod
+    def _td_step(critic: TwinQ, opt, b: dict, y: torch.Tensor) -> None:
+        q1, q2 = critic(b["obs"], b["act"])
+        loss = F.mse_loss(q1, y) + F.mse_loss(q2, y)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+
+    def update_critic(self, b: dict) -> None:
         """Soft TD target: r + gamma * (min Q_targ(s', a') - alpha * log pi(a'|s'))."""
         with torch.no_grad():
             a2, logp2, _ = self.actor(b["next_obs"])
             q_next = self.critic_targ.min(b["next_obs"], a2) - self.alpha * logp2
             y = b["rew"] + self.gamma * (1 - b["term"]) * q_next
-        q1, q2 = self.critic(b["obs"], b["act"])
-        loss = F.mse_loss(q1, y) + F.mse_loss(q2, y)
-        self.critic_opt.zero_grad()
-        loss.backward()
-        self.critic_opt.step()
-        return loss.item()
+        self._td_step(self.critic, self.critic_opt, b, y)
+
+    def update_intrinsic_critic(self, b: dict, info_gain: torch.Tensor) -> None:
+        """TD update on r_int = I / running_std(I), with no entropy term.
+
+        info_gain is I(s, a) for the batch, computed with the current ensemble
+        (not stored in the buffer, since it goes stale as the model learns).
+        """
+        std = info_gain.std().item()
+        m = self.int_std_momentum
+        self.int_std = std if self.int_std is None else m * self.int_std + (1 - m) * std
+        with torch.no_grad():
+            a2, _, _ = self.actor(b["next_obs"])
+            q_next = self.critic_int_targ.min(b["next_obs"], a2)
+            y = info_gain / (self.int_std + 1e-8) + self.gamma * (1 - b["term"]) * q_next
+        self._td_step(self.critic_int, self.critic_int_opt, b, y)
 
     def actor_loss(self, obs: torch.Tensor):
+        """mean of alpha * log pi(a|s) - min Q_ext(s, a) - w * min Q_int(s, a)."""
         a, logp, _ = self.actor(obs)
-        loss = (self.log_alpha.exp().detach() * logp - self.critic.min(obs, a)).mean()
-        return loss, logp
+        loss = self.log_alpha.exp().detach() * logp - self.critic.min(obs, a)
+        if self.intrinsic:
+            loss = loss - self.bonus_weight * self.critic_int.min(obs, a)
+        return loss.mean(), logp
 
     def update_actor(self, b: dict) -> None:
         """One actor step, then one step on alpha towards the target entropy."""
@@ -134,3 +172,5 @@ class SAC:
 
     def update_targets(self) -> None:
         polyak(self.critic, self.critic_targ, self.tau)
+        if self.intrinsic:
+            polyak(self.critic_int, self.critic_int_targ, self.tau)

@@ -1,7 +1,8 @@
-"""Train SAC on the pendulum and log evaluations to a CSV.
+"""Train SAC (optionally with the information-gain bonus) and log evaluations to a CSV.
 
-Example (sanity check on the original dense Pendulum):
-    python -m rl.train --dense --steps 30000 --seed 0
+Examples:
+    python -m rl.train --dense --steps 30000            # SAC sanity check
+    python -m rl.train --K 0.1 --bonus fixed --lam 1.0  # sparse pendulum + bonus
 """
 
 import argparse
@@ -12,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from rl.ensemble import Ensemble
 from rl.envs import UPRIGHT_COS, make_env
 from rl.sac import SAC, ReplayBuffer
 
@@ -31,6 +33,14 @@ def evaluate(agent: SAC, env, episodes: int, seed: int):
     return float(np.mean(returns)), float(np.mean(upright))
 
 
+def run_name(args) -> str:
+    if args.dense:
+        method = "sac-dense"
+    else:
+        method = {"none": "sac", "fixed": f"fixed{args.lam:g}"}[args.bonus]
+    return f"{method}_K{args.K:g}_P{args.P}_s{args.seed}"
+
+
 def train(args) -> Path:
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
@@ -40,15 +50,20 @@ def train(args) -> Path:
     eval_env = make_env(args.K, args.dense)
     obs_dim = env.observation_space.shape[0]
     act_dim = env.action_space.shape[0]
-    agent = SAC(obs_dim, act_dim, device)
+    use_bonus = args.bonus != "none"
+    agent = SAC(obs_dim, act_dim, device, intrinsic=use_bonus, bonus_weight=args.lam)
+    ensemble = Ensemble(obs_dim, act_dim, P=args.P).to(device) if use_bonus else None
     buffer = ReplayBuffer(obs_dim, act_dim, args.steps, device)
 
-    name = f"sac{'-dense' if args.dense else ''}_K{args.K}_s{args.seed}"
+    name = run_name(args)
     args.out.mkdir(parents=True, exist_ok=True)
     log_path = args.out / f"{name}.csv"
     log_file = open(log_path, "w", newline="")
     log = csv.writer(log_file)
-    log.writerow(["step", "eval_return", "eval_upright_frac", "alpha1"])
+    # alpha2 is the bonus weight w (lambda for the fixed bonus, 0 without one)
+    log.writerow(["step", "eval_return", "eval_upright_frac", "alpha1", "alpha2",
+                  "mean_info_gain", "ensemble_mse"])
+    info_gains, model_losses = [], []  # since the last evaluation
 
     obs, _ = env.reset(seed=args.seed)
     start = time.time()
@@ -64,17 +79,31 @@ def train(args) -> Path:
 
         if step > args.warmup:
             batch = buffer.sample(args.batch_size, rng)
+            if use_bonus:
+                # refresh on the first update, then every 1000 steps
+                if (step - args.warmup - 1) % 1000 == 0:
+                    ensemble.refresh_normalisation(buffer)
+                model_losses.append(ensemble.train_step(buffer, rng))
             agent.update_critic(batch)
+            if use_bonus:
+                ig = ensemble.info_gain(batch["obs"], batch["act"])
+                info_gains.append(ig.mean().item())
+                agent.update_intrinsic_critic(batch, ig)
             if step % 2 == 0:
                 agent.update_actor(batch)
             agent.update_targets()
 
         if step % args.eval_every == 0:
             ret, up = evaluate(agent, eval_env, args.eval_episodes, seed=10_000 + step)
-            log.writerow([step, ret, up, agent.alpha])
+            ig = np.mean(info_gains) if info_gains else np.nan
+            mse = np.mean(model_losses) if model_losses else np.nan
+            w = agent.bonus_weight if use_bonus else 0.0
+            log.writerow([step, ret, up, agent.alpha, w, ig, mse])
             log_file.flush()
+            info_gains, model_losses = [], []
             print(f"step {step:6d}  return {ret:8.1f}  upright {up:.2f}  "
-                  f"alpha1 {agent.alpha:.3f}  ({time.time() - start:.0f}s)", flush=True)
+                  f"alpha1 {agent.alpha:.3f}  info gain {ig:6.2f}  model mse {mse:.4f}  "
+                  f"({time.time() - start:.0f}s)", flush=True)
 
     log_file.close()
     np.savez(args.out / f"{name}_obs.npz", obs=buffer.obs[:buffer.n])
@@ -85,6 +114,9 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--K", type=float, default=0.0, help="action cost")
     p.add_argument("--dense", action="store_true", help="original Pendulum-v1 reward")
+    p.add_argument("--bonus", choices=["none", "fixed"], default="none")
+    p.add_argument("--lam", type=float, default=1.0, help="fixed bonus weight")
+    p.add_argument("--P", type=int, default=5, help="ensemble size")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--steps", type=int, default=100_000)
     p.add_argument("--warmup", type=int, default=5_000)
