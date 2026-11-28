@@ -2,7 +2,8 @@
 
 Examples:
     python -m rl.train --dense --steps 30000            # SAC sanity check
-    python -m rl.train --K 0.1 --bonus fixed --lam 1.0  # sparse pendulum + bonus
+    python -m rl.train --K 0.1 --bonus fixed --lam 1.0  # sparse pendulum + fixed bonus
+    python -m rl.train --K 0.1 --bonus auto             # MaxInfoSAC (auto-tuned alpha2)
 """
 
 import argparse
@@ -38,7 +39,7 @@ def run_name(args) -> str:
     if args.dense:
         method = "sac-dense"
     else:
-        method = {"none": "sac", "fixed": f"fixed{args.lam:g}"}[args.bonus]
+        method = {"none": "sac", "fixed": f"fixed{args.lam:g}", "auto": "auto"}[args.bonus]
     return f"{method}_K{args.K:g}_P{args.P}_s{args.seed}"
 
 
@@ -52,7 +53,8 @@ def train(args) -> Path:
     obs_dim = env.observation_space.shape[0]
     act_dim = env.action_space.shape[0]
     use_bonus = args.bonus != "none"
-    agent = SAC(obs_dim, act_dim, device, intrinsic=use_bonus, bonus_weight=args.lam)
+    agent = SAC(obs_dim, act_dim, device, intrinsic=use_bonus, bonus_weight=args.lam,
+                auto_bonus=args.bonus == "auto")
     ensemble = Ensemble(obs_dim, act_dim, P=args.P).to(device) if use_bonus else None
     buffer = ReplayBuffer(obs_dim, act_dim, args.steps, device)
 
@@ -61,7 +63,7 @@ def train(args) -> Path:
     log_path = args.out / f"{name}.csv"
     log_file = open(log_path, "w", newline="")
     log = csv.writer(log_file)
-    # alpha2 is the bonus weight w (lambda for the fixed bonus, 0 without one)
+    # alpha2 is the bonus weight w: tuned for auto, lambda for fixed, 0 without a bonus
     log.writerow(["step", "eval_return", "eval_upright_frac", "alpha1", "alpha2",
                   "mean_info_gain", "ensemble_mse"])
     info_gains, model_losses = [], []  # since the last evaluation
@@ -94,19 +96,21 @@ def train(args) -> Path:
                 agent.update_intrinsic_critic(batch, ig)
             if step % 2 == 0:
                 agent.update_actor(batch)
+                if agent.auto_bonus:
+                    agent.update_alpha2(batch["obs"], ensemble)
             agent.update_targets()
 
         if step % args.eval_every == 0:
             ret, up = evaluate(agent, eval_env, args.eval_episodes, seed=10_000 + step)
             ig = np.mean(info_gains) if info_gains else np.nan
             mse = np.mean(model_losses) if model_losses else np.nan
-            w = agent.bonus_weight if use_bonus else 0.0
+            w = agent.w if use_bonus else 0.0
             log.writerow([step, ret, up, agent.alpha, w, ig, mse])
             log_file.flush()
             info_gains, model_losses = [], []
             print(f"step {step:6d}  return {ret:8.1f}  upright {up:.2f}  "
-                  f"alpha1 {agent.alpha:.3f}  info gain {ig:6.2f}  model mse {mse:.4f}  "
-                  f"({time.time() - start:.0f}s)", flush=True)
+                  f"alpha1 {agent.alpha:.3f}  alpha2 {w:.3f}  info gain {ig:6.2f}  "
+                  f"model mse {mse:.4f}  ({time.time() - start:.0f}s)", flush=True)
 
         if use_bonus and step > args.warmup and step % args.calib_every == 0:
             res = calibration(step, agent, ensemble)
@@ -122,7 +126,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--K", type=float, default=0.0, help="action cost")
     p.add_argument("--dense", action="store_true", help="original Pendulum-v1 reward")
-    p.add_argument("--bonus", choices=["none", "fixed"], default="none")
+    p.add_argument("--bonus", choices=["none", "fixed", "auto"], default="none")
     p.add_argument("--lam", type=float, default=1.0, help="fixed bonus weight")
     p.add_argument("--P", type=int, default=5, help="ensemble size")
     p.add_argument("--seed", type=int, default=0)

@@ -79,12 +79,15 @@ class ReplayBuffer:
 class SAC:
     """SAC, optionally with an intrinsic critic for the information-gain bonus.
 
-    With intrinsic=True the actor maximises Q_ext + w * Q_int + alpha * entropy,
-    where w is the bonus weight (bonus_weight).
+    With intrinsic=True the actor maximises Q_ext + w * Q_int + alpha * entropy.
+    The bonus weight w is either fixed (bonus_weight) or, with auto_bonus=True,
+    tuned as alpha2 so the policy stays at least as informative as a slowly
+    updated copy of itself (the target policy).
     """
 
     def __init__(self, obs_dim: int, act_dim: int, device: torch.device,
                  intrinsic: bool = False, bonus_weight: float = 0.0,
+                 auto_bonus: bool = False,
                  gamma: float = 0.99, tau: float = 0.005, lr_actor: float = 3e-4,
                  lr_critic: float = 1e-3, lr_alpha: float = 3e-4,
                  int_std_momentum: float = 0.99):
@@ -108,9 +111,20 @@ class SAC:
             self.int_std = None  # running std of the raw bonus
             self.int_std_momentum = int_std_momentum
 
+        self.auto_bonus = auto_bonus
+        if auto_bonus:
+            self.actor_targ = copy.deepcopy(self.actor).requires_grad_(False)
+            self.log_alpha2 = torch.zeros(1, device=device, requires_grad=True)  # alpha2 = 1
+            self.alpha2_opt = torch.optim.Adam([self.log_alpha2], lr=lr_alpha)
+
     @property
     def alpha(self) -> float:
         return self.log_alpha.exp().item()
+
+    @property
+    def w(self) -> float:
+        """Current weight on the intrinsic critic."""
+        return self.log_alpha2.exp().item() if self.auto_bonus else self.bonus_weight
 
     @torch.no_grad()
     def act(self, obs: np.ndarray, deterministic: bool = False) -> np.ndarray:
@@ -155,7 +169,7 @@ class SAC:
         a, logp, _ = self.actor(obs)
         loss = self.log_alpha.exp().detach() * logp - self.critic.min(obs, a)
         if self.intrinsic:
-            loss = loss - self.bonus_weight * self.critic_int.min(obs, a)
+            loss = loss - self.w * self.critic_int.min(obs, a)
         return loss.mean(), logp
 
     def update_actor(self, b: dict) -> None:
@@ -169,6 +183,25 @@ class SAC:
         self.alpha_opt.zero_grad()
         alpha_loss.backward()
         self.alpha_opt.step()
+
+    def update_alpha2(self, obs: torch.Tensor, ensemble) -> None:
+        """Lagrangian step on the constraint E_pi[I] >= E_target_pi[I].
+
+        If the current policy is less informative than the target policy,
+        alpha2 goes up (more pressure to explore); otherwise it drifts down.
+        Then the target policy moves towards the current one.
+        """
+        with torch.no_grad():
+            a, _, _ = self.actor(obs)
+            a_targ, _, _ = self.actor_targ(obs)
+            # same normalisation as the intrinsic reward
+            gap = (ensemble.info_gain(obs, a) - ensemble.info_gain(obs, a_targ)).mean()
+            gap = gap / (self.int_std + 1e-8)
+        loss = self.log_alpha2.exp() * gap
+        self.alpha2_opt.zero_grad()
+        loss.backward()
+        self.alpha2_opt.step()
+        polyak(self.actor, self.actor_targ, self.tau)
 
     def update_targets(self) -> None:
         polyak(self.critic, self.critic_targ, self.tau)
