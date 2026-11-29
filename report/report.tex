@@ -133,8 +133,15 @@ covers about 90\% of the state grid within 20k steps and learns to balance. With
 keeps leaving the top to explore, so only 1/5 seeds count as solved by the end. The auto-tuned weight avoids this:
 $\alpha_2$ falls steadily from 1 to about $0.13$ as the model becomes confident, and all seeds end balancing. I had
 predicted that $\lambda = 0.1$ would behave like SAC; it does not. Even a small bonus is enough to find the reward
-here, and it converges as cleanly as the auto-tuned weight. The pilot showed the same failure mode for the fixed
-$\lambda = 1$ more sharply once actions cost reward: at $K = 0.1$ it reached a return of 146 and then fell to 18.
+here, and it converges as cleanly as the auto-tuned weight. 
+
+\textbf{Extra run at $K = 0.1$.} After the main results I repeated all 20 runs with an action cost of $K = 0.1$
+(not part of the plan fixed in advance), where doing nothing is a local optimum and exploring costs reward. SAC
+learns to apply no torque (return exactly 0, 0/5 solved). MaxInfoSAC solves 5/5 (final return $150.4 \pm 0.3$),
+reaching a return of 100 by 15k steps on every seed, and $\alpha_2$ again ends near $0.13$. $\lambda = 0.1$ also
+solves 5/5 ($146.8 \pm 1.9$), 5--10k steps later. $\lambda = 1$ balances within 20k steps but then falls back below
+a return of 20 on all five seeds, ending at $93.5 \pm 23.0$ (1/5 solved). The action cost thus confirms that a large
+fixed weight cannot settle, but does not separate the auto-tuned weight from a well-chosen small one.
 
 \section{Is the uncertainty any good?}\label{sec:calib}
 The bonus can only be as good as the ensemble's uncertainty. Pendulum suits this question: its dynamics are
@@ -188,7 +195,7 @@ uncertainty behind the bonus is informative but far from calibrated, and small e
 by being overconfident where they think they are sure, which matters less for exploration than one might expect.
 
 The main limitations are scale and scope: one small deterministic environment of my own instead of the paper's
-benchmarks, only $K = 0$ in the main runs, 5 seeds per method and 100k steps. The $\alpha_2$ loss and the target
+benchmarks, $K = 0$ in the main runs (plus one batch at $K = 0.1$), 5 seeds per method and 100k steps. The $\alpha_2$ loss and the target
 policy follow the paper's Lagrangian (its Eqs.~10--11), with $\bar\pi$ updated like a target critic. Some details are
 my own choices: the initial $\alpha_2 = 1$ and its learning rate, normalising the intrinsic reward by a running std,
 and measuring $\sigma = 10^{-3}$ in standardised units. One change is deliberate: a separate intrinsic critic instead

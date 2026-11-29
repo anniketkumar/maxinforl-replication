@@ -8,6 +8,7 @@ an ε-greedy Gaussian-process bandit, and SAC with an ensemble information-gain 
   For α < 1/3 that is well below the T^(1−α) term in the paper's bound. GP-UCB grows like T^0.31.
 - **Pendulum:** MaxInfoSAC (auto-tuned bonus) solves 5/5 seeds and plain SAC 0/5. In the first 20k steps it
   visits 92% of a 30×30 grid of (θ, θ̇) against SAC's 20%.
+  The same holds with an action cost (K = 0.1), where a fixed bonus weight of 1 never settles.
 - **Ensemble size:** the bonus rank-correlates with the model's real error (Spearman ρ ≈ 0.6 on random states,
   0.4 on the agent's own states). Two members still explore well, but are up to ~30× overconfident where they think they are sure.
 
@@ -43,6 +44,7 @@ report/    short write-up (report.pdf)
 | SAC check on the original Pendulum | `python -m rl.train --dense --steps 30000` | ~3 min |
 | Pilot for the action cost K | `scripts/run_phase2.sh pilot` | ~40 min on 4 cores |
 | Main pendulum runs (20) | `scripts/run_phase2.sh main 0` | ~3 h on 4 cores |
+| Same at K = 0.1 (Figure 3 only) | `OUT=results/phase2/main_K0.1 scripts/run_phase2.sh main 0.1`, then `python -m rl.plot --results results/phase2/main_K0.1 --tag _K0.1 --no-ensemble` | ~3 h on 4 cores |
 | Ensemble-size runs (10) | `scripts/run_phase2.sh ensemble 0` | ~2.5 h on 4 cores |
 | Figures 3–7, tables | `python -m rl.plot` | ~1 min |
 
@@ -140,6 +142,27 @@ almost the whole (θ, θ̇) plane.
 | SAC + bonus, λ = 1 | 65.4 ± 19.1 | 1/5 | 92.9 ± 0.1% |
 | MaxInfoSAC (auto α₂) | 155.8 ± 0.2 | 5/5 | 92.0 ± 0.4% |
 
+**Extra run with an action cost, K = 0.1.** Added after the main results; it was not part of the plan fixed
+before the runs. With an action cost, doing nothing is a local optimum and every bit of exploration costs reward,
+so it is a harder test of how the bonus weight is set. Same 20 runs, same settings.
+
+![Figure 3, K = 0.1](figures/fig3_pendulum_returns_K0.1.png)
+
+| Method | Final return | Solved | First evaluation ≥ 100 |
+|---|---|---|---|
+| SAC | 0.0 ± 0.0 | 0/5 | never |
+| SAC + bonus, λ = 0.1 | 146.8 ± 1.9 | 5/5 | 20–25k steps |
+| SAC + bonus, λ = 1 | 93.5 ± 23.0 | 1/5 | 15–20k steps |
+| MaxInfoSAC (auto α₂) | 150.4 ± 0.3 | 5/5 | 15k steps on every seed |
+
+SAC learns to apply no torque at all (return exactly 0: no reward, no cost). MaxInfoSAC again solves every seed
+and is the quickest to balance; α₂ follows the same decay as at K = 0 and ends at 0.133 ± 0.004. λ = 1 balances
+early, then falls back below a return of 20 at some point on all 5 seeds and never settles. λ = 0.1 also solves
+every seed, just 5–10k steps later. So the action cost confirms that a large fixed weight cannot settle, but it
+does not separate the auto-tuned weight from a well-chosen small fixed one. The ensemble's ρ is about the same as
+at K = 0 (0.64 on random states, 0.46 on-policy). State coverage was not measured for this batch (the
+visited-state files were not kept).
+
 ## Is the uncertainty any good?
 
 The bonus can only be as good as the ensemble's uncertainty. Every 10k steps, two fresh test sets are built:
@@ -190,7 +213,7 @@ Written down before the runs.
 
 ## Differences from the paper
 
-- One environment of my own (a sparse Gymnasium pendulum) instead of the paper's benchmark tasks, and only K = 0.
+- One environment of my own (a sparse Gymnasium pendulum) instead of the paper's benchmark tasks; K = 0 in the main runs, plus one extra batch at K = 0.1.
 - A deliberate change: the paper's MaxInfoSAC puts α₂·I into a single soft critic, like the entropy term. Here the
   bonus has its own critic Q_int and the actor uses Q_ext + α₂·Q_int. This is the same objective for a fixed weight,
   and keeps the critics consistent when α₂ changes. The paper's ε-MaxInfoRL variant (Section 3.1) also trains
