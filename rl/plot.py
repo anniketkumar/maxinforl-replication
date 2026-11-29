@@ -1,6 +1,8 @@
-"""Figures 3-5 for the pendulum runs, plus a results table.
+"""Pendulum figures and tables.
 
-Run after scripts/run_phase2.sh main K:
+Figures 3-5 compare the methods (scripts/run_phase2.sh main K); Figures 6-7
+look at how well the ensemble's uncertainty tracks its error for 2, 5 and 10
+members (P = 5 comes from the main runs, P = 2 and 10 from `ensemble K`).
     python -m rl.plot
 """
 
@@ -22,6 +24,8 @@ METHODS = {  # file prefix -> (label, colour)
 SOLVED = 100.0  # mean return over the last 3 evaluations
 COVERAGE_STEPS = 20_000
 GRID = 30
+ENSEMBLE_SIZES = {2: "tab:orange", 5: "tab:red", 10: "tab:purple"}
+CALIB_STEP = 50_000  # checkpoint used for the calibration curves
 
 
 def load(results: Path) -> dict:
@@ -96,9 +100,80 @@ def figure5(runs: dict, out: Path) -> None:
     save(fig, out, "fig5_pendulum_alpha2")
 
 
+def load_calibration(folders) -> dict:
+    """{P: {key: array of shape (seeds, ...)}} from the *_calib.npz files of auto runs."""
+    out = {}
+    for P in ENSEMBLE_SIZES:
+        files = sorted(f for d in folders for f in d.glob(f"auto_K*_P{P}_s*_calib.npz"))
+        data = [np.load(f) for f in files]
+        out[P] = {k: np.stack([d[k] for d in data]) for k in data[0].files}
+    return out
+
+
+def figure6(calib: dict, out: Path) -> None:
+    """Spearman rho between the bonus and the actual error, over training."""
+    fig, ax = plt.subplots(figsize=(6, 4))
+    for P, color in ENSEMBLE_SIZES.items():
+        steps = calib[P]["step"][0] / 1000
+        for test_set, ls in (("uniform", "-"), ("policy", "--")):
+            mean, se = mean_se(calib[P][f"{test_set}_rho"])
+            ax.plot(steps, mean, color=color, ls=ls,
+                    label=f"P = {P}, {'uniform' if test_set == 'uniform' else 'on-policy'}")
+            ax.fill_between(steps, mean - se, mean + se, color=color, alpha=0.15, lw=0)
+    ax.axhline(0, color="k", lw=0.5)
+    ax.set(xlabel="env steps (thousands)", ylabel="Spearman ρ (bonus vs squared error)",
+           title="Does disagreement track the model's error?")
+    ax.legend(fontsize=7, ncol=3, loc="lower center")
+    save(fig, out, "fig6_uncertainty_rho")
+
+
+def figure7(calib: dict, out: Path) -> None:
+    """RMSE vs predicted std on the uniform test set at CALIB_STEP.
+
+    Even a perfect ensemble (members = posterior samples) has error of its mean
+    about sqrt((P + 1) / (P - 1)) times the members' spread; dashed lines.
+    """
+    fig, ax = plt.subplots(figsize=(5, 4.5))
+    lims = []
+    for P, color in ENSEMBLE_SIZES.items():
+        i = list(calib[P]["step"][0]).index(CALIB_STEP)
+        std = calib[P]["uniform_std_bins"][:, i].mean(0)
+        rmse = calib[P]["uniform_rmse_bins"][:, i].mean(0)
+        ax.plot(std, rmse, "o-", color=color, ms=4, label=f"P = {P}")
+        lims += [std.min(), std.max(), rmse.max()]
+        x = np.array([std.min(), std.max()])
+        ax.plot(x, np.sqrt((P + 1) / (P - 1)) * x, color=color, ls="--", lw=0.8)
+    x = np.array([min(lims), max(lims)])
+    ax.plot(x, x, "k-", lw=0.8, label="y = x (calibrated)")
+    ax.set(xscale="log", yscale="log", xlabel="predicted std (members' spread)",
+           ylabel="RMSE of the ensemble mean",
+           title=f"Calibration at {CALIB_STEP // 1000}k steps (uniform states)")
+    ax.legend(fontsize=8)
+    save(fig, out, "fig7_uncertainty_calibration")
+
+
+def ensemble_table(folders, calib: dict) -> None:
+    print(f"\n{'P':>3s} {'final return':>16s} {'solved':>7s} {'rho uniform':>13s} "
+          f"{'rho on-policy':>15s} {'final alpha2':>13s}")
+    for P in ENSEMBLE_SIZES:
+        files = sorted(f for d in folders for f in d.glob(f"auto_K*_P{P}_s*.csv"))
+        runs = [np.genfromtxt(f, delimiter=",", names=True) for f in files]
+        ret = np.stack([r["eval_return"] for r in runs])
+        a2 = np.array([r["alpha2"][-1] for r in runs])
+        solved = (ret[:, -3:].mean(1) >= SOLVED).sum()
+        # rho averaged over all checkpoints from 20k on, then over seeds
+        rho = {t: mean_se(calib[P][f"{t}_rho"][:, 1:].mean(1)) for t in ("uniform", "policy")}
+        r_mean, r_se = mean_se(ret[:, -1])
+        print(f"{P:3d} {r_mean:8.1f} ± {r_se:5.1f} {solved:>4d}/{len(ret)} "
+              f"{rho['uniform'][0]:7.2f} ± {rho['uniform'][1]:.2f} "
+              f"{rho['policy'][0]:9.2f} ± {rho['policy'][1]:.2f} "
+              f"{a2.mean():8.3f} ± {a2.std(ddof=1) / np.sqrt(len(a2)):.3f}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--results", type=Path, default=Path("results/phase2/main"))
+    p.add_argument("--ensemble", type=Path, default=Path("results/phase2/ensemble"))
     p.add_argument("--out", type=Path, default=Path("figures"))
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -119,6 +194,12 @@ def main() -> None:
     figure3(runs, args.out)
     figure4(args.results, args.out, frac)
     figure5(runs, args.out)
+
+    folders = (args.results, args.ensemble)
+    calib = load_calibration(folders)
+    ensemble_table(folders, calib)
+    figure6(calib, args.out)
+    figure7(calib, args.out)
 
 
 if __name__ == "__main__":

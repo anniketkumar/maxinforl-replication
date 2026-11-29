@@ -8,6 +8,7 @@ venv/
 
 # Raw run outputs (figures and CSV logs are kept)
 results/**/*.npz
+!results/**/*_calib.npz
 results/**/*.pt
 
 # LaTeX build files
