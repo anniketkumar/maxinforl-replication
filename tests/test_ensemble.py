@@ -50,3 +50,18 @@ def test_disagreement_higher_out_of_distribution():
     unseen = mean_ig(transitions(500, max_speed=8.0, min_speed=6.0, seed=2))
     print(f"info gain: seen {seen:.1f}, unseen {unseen:.1f}")
     assert unseen > seen + 5
+
+
+def test_constant_target_is_not_blown_up():
+    # sparse reward with no successes yet: the reward column is all zeros
+    torch.manual_seed(0)
+    buf = transitions(500, max_speed=1.0)
+    buf.rew[:] = 0.0
+    ens = Ensemble(3, 1, P=5)
+    ens.refresh_normalisation(buf)
+    assert ens.out_std[-1] == 1.0
+
+    # the first reward must not turn into a huge standardised target
+    buf.rew[0] = 1.0
+    loss = ens.train_step(buf, np.random.default_rng(0))
+    assert loss < 10

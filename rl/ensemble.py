@@ -56,7 +56,10 @@ class Ensemble(nn.Module):
         for name, v in (("in", x), ("out", y)):
             v = torch.as_tensor(v, device=self.in_mean.device)
             getattr(self, f"{name}_mean").copy_(v.mean(0))
-            getattr(self, f"{name}_std").copy_(v.std(0).clamp_min(1e-6))
+            std = v.std(0)
+            # a constant column (e.g. reward before the pole has ever been upright)
+            # is left unscaled; dividing by ~0 would blow up the first nonzero target
+            getattr(self, f"{name}_std").copy_(torch.where(std > 1e-6, std, torch.ones_like(std)))
 
     def forward(self, obs: torch.Tensor, act: torch.Tensor) -> torch.Tensor:
         """Standardised predictions of every member.
