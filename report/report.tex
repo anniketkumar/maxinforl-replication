@@ -1,0 +1,204 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{3pt}
+
+\title{Exploration via Information Gain:\\a Gaussian-Process Bandit and a Sparse Pendulum}
+\author{Aniket Kumar}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+MaxInfoRL~\cite{maxinforl} adds an information-gain bonus to off-policy RL and balances it against the task reward
+with an automatically tuned weight. I reimplement its two main pieces at a small scale. In a 1-D Gaussian-process
+bandit, $\varepsilon$-greedy with $\varepsilon_t = t^{2\alpha-1}$ has a regret exponent of almost exactly $2\alpha$
+($0.51$--$0.90$ for $\alpha = 0.26$--$0.45$, 20 seeds), well inside the paper's bound for $\alpha < 1/3$.
+On a sparse-reward pendulum swing-up, SAC with the bonus and an auto-tuned weight solves 5/5 seeds where plain SAC
+solves 0/5, and visits 92\% of the state grid in its first 20k steps against 20\%. Finally, I test whether ensemble
+disagreement tracks the model's real error: it does (Spearman $\rho \approx 0.6$ on random states, $0.4$ on-policy),
+but a 2-member ensemble is up to ${\sim}30\times$ overconfident where it believes it is certain, while still
+exploring successfully.
+\end{abstract}
+
+\section{Introduction}
+Most RL agents explore by acting randomly, through $\varepsilon$-greedy actions or an entropy bonus. Random actions
+rarely discover rewards that need a long, specific sequence of actions. MaxInfoRL directs exploration instead:
+it learns a model of the dynamics and rewards transitions where the model is uncertain, since those are the most
+informative. This report checks three things on problems small enough to run on a laptop or a free notebook:
+whether the regret theorem for the simplified bandit version shows up in simulation (Section~\ref{sec:bandit}),
+whether the bonus solves a control task where SAC fails (Section~\ref{sec:control}), and how good the uncertainty
+estimate behind the bonus actually is (Section~\ref{sec:calib}). Predictions for every experiment were written down
+before running it; the code, logs and all predictions are in the repository.
+
+\section{Background}
+\textbf{MaxInfoRL.} An ensemble of $P$ networks predicts $(\Delta s, r)$ from $(s, a)$. With $\sigma_j^2(s,a)$ the
+ensemble variance of output $j$ and a noise level $\sigma$, the information gain is bounded by
+$I(s,a) = \sum_j \log\bigl(1 + \sigma_j^2(s,a)/\sigma^2\bigr)$. MaxInfoSAC maximises $Q + \alpha_1 \mathcal{H} + \alpha_2 I$,
+with $\alpha_1$ tuned as in SAC~\cite{sac} and $\alpha_2$ as a Lagrange multiplier for the constraint that the
+policy stays at least as informative as a slowly updated target policy $\bar\pi$:
+$\mathbb{E}_{a\sim\pi}[I(s,a)] \ge \mathbb{E}_{a\sim\bar\pi}[I(s,a)]$.
+
+\textbf{Theorem A.1.} For a GP bandit, $\varepsilon$-greedy that with probability $\varepsilon_t = t^{2\alpha-1}$,
+$\alpha \in (1/4, 1/2)$, queries $\arg\max \sigma_t(x)$ and otherwise $\arg\max \mu_t(x)$ has regret
+$R_T = O\bigl(T^{2\alpha} + \Gamma_T T^{1-\alpha}\bigr)$, where the maximum information gain $\Gamma_T$ grows
+polylogarithmically for the RBF kernel. The terms balance at $\alpha = 1/3$, giving roughly $T^{2/3}$, compared with
+about $\sqrt{T}$ for GP-UCB~\cite{gpucb}.
+
+\section{Bandit study}\label{sec:bandit}
+\textbf{Setup.} 200 grid points on $[0,1]$, RBF kernel with lengthscale $0.1$, the true function drawn from the
+GP prior, observation noise $0.1$, $T = 2^{15}$ rounds and 20 seeds. The posterior on the grid is updated exactly
+by rank-one updates (checked against the batch posterior to $10^{-6}$). I compare greedy ($\arg\max\mu$), GP-UCB
+($\mu + 2\sigma$), $\varepsilon$-greedy with uniform exploration, and the theorem's $\varepsilon$-greedy with
+max-uncertainty exploration.
+
+\textbf{Measuring the exponent.} A line fit to $\log R_t$ is biased low by the regret collected early on. Instead
+I use doubling windows $W(t) = R_{2t} - R_t$ for $t = 512, \dots, 16384$: if $R_t \approx A + B t^k$ then
+$W(t) \propto t^k$, so the offset cancels. Error bars come from 1,000 bootstrap resamples of the seeds.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.47\linewidth]{../figures/fig1_bandit_regret.pdf}\hfill
+  \includegraphics[width=0.47\linewidth]{../figures/fig2_bandit_exponents.pdf}
+  \caption{\emph{Left:} cumulative regret at $\alpha = 1/3$ (mean $\pm$ SE, 20 seeds). \emph{Right:} measured
+  regret exponent against $\alpha$ for both $\varepsilon$-greedy rules, with $2\alpha$ and the theorem's
+  $\max(2\alpha, 1-\alpha)$.}
+  \label{fig:bandit}
+\end{figure}
+
+\textbf{Results} (Figure~\ref{fig:bandit}). The measured exponent of max-uncertainty $\varepsilon$-greedy is
+$0.512 \pm 0.015$, $0.581 \pm 0.009$, $0.655 \pm 0.009$, $0.796 \pm 0.005$ and $0.895 \pm 0.003$ for
+$\alpha = 0.26, 0.30, 0.333, 0.40, 0.45$, essentially $2\alpha$; at $\alpha = 0.499$ it is $1.000$. This matches a
+simple count: about $\sum_t \varepsilon_t \approx T^{2\alpha}/(2\alpha)$ exploration steps, each costing roughly
+constant regret. The bound's second term, $T^{1-\alpha}$, is far from tight here: at $\alpha = 0.26$ the measured
+exponent is $0.51$ against $0.74$. Uniform exploration gives the same exponents, which is expected in 1-D where
+random points cover the domain anyway. GP-UCB grows like $T^{0.31 \pm 0.08}$, and greedy has linear regret
+(exponent $1.00$) because it gets stuck on 15 of 20 seeds.
+
+\section{Control study}\label{sec:control}
+\textbf{Environment.} Gymnasium's \texttt{Pendulum-v1} with actions in $[-1,1]$ (scaled to the $\pm 2$ torque),
+the pole starting hanging down, and a sparse reward of 1 within $30^\circ$ of upright, minus $K a^2$. The motor
+is too weak to lift the pole directly, so the agent must swing up. A pilot (2 SAC seeds, 1 bonus seed, 50k steps,
+$K \in \{0, 0.05, 0.1, 0.2\}$) fixed $K$ by a rule set beforehand: the smallest $K$ at which SAC fails on both seeds
+and the bonus succeeds. SAC never found the reward at any $K$, so $K = 0$.
+
+\textbf{Methods.} All share one SAC implementation (tanh-Gaussian actor, twin critics, $\alpha_1$ tuned to entropy
+$-1$). The bonus uses a 5-member ensemble~\cite{ensembles} ($2\times256$ ReLU, inputs and targets standardised, one Adam step per
+environment step), $\sigma = 10^{-3}$, and a separate intrinsic critic $Q_\text{int}$ trained on $I$ divided by a
+running std; the actor maximises $Q_\text{ext} + w\,Q_\text{int} + \alpha_1\mathcal{H}$. I compare SAC ($w = 0$),
+a fixed $w = \lambda \in \{0.1, 1\}$, and MaxInfoSAC with $w = \alpha_2$ tuned by the loss
+$\alpha_2\,(\bar I_\pi - \bar I_{\bar\pi})$, where $\bar\pi$ is a Polyak copy of the actor ($\tau = 0.005$).
+Runs are 100k steps with 5k random warm-up steps and 5 seeds. A run counts as solved if its last three evaluation
+returns average at least 100 (balancing scores ${\approx}150$, swinging through the top $20$--$40$).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.49\linewidth]{../figures/fig3_pendulum_returns.pdf}\hfill
+  \includegraphics[width=0.45\linewidth]{../figures/fig5_pendulum_alpha2.pdf}\\[2pt]
+  \includegraphics[width=0.68\linewidth]{../figures/fig4_pendulum_coverage.pdf}
+  \caption{\emph{Top left:} evaluation return (mean $\pm$ SE, 5 seeds). \emph{Top right:} the auto-tuned
+  $\alpha_2$ per seed and its mean. \emph{Bottom:} states visited in the first 20k steps (seed 0, log counts).}
+  \label{fig:control}
+\end{figure}
+
+\begin{table}[h]
+  \centering\small
+  \begin{tabular}{lccc}
+    \toprule
+    Method & Final return & Solved & Grid cells visited (first 20k steps) \\
+    \midrule
+    SAC & $0.0 \pm 0.0$ & 0/5 & $19.8 \pm 1.1\%$ \\
+    SAC + bonus, $\lambda = 0.1$ & $156.2 \pm 0.1$ & 5/5 & $90.4 \pm 0.4\%$ \\
+    SAC + bonus, $\lambda = 1$ & $65.4 \pm 19.1$ & 1/5 & $92.9 \pm 0.1\%$ \\
+    MaxInfoSAC (auto $\alpha_2$) & $155.8 \pm 0.2$ & 5/5 & $92.0 \pm 0.4\%$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{Pendulum results at $K = 0$ (mean $\pm$ SE over 5 seeds; coverage on a $30\times30$ grid of $(\theta,\dot\theta)$).}
+  \label{tab:control}
+\end{table}
+
+\textbf{Results} (Figure~\ref{fig:control}, Table~\ref{tab:control}). SAC never reaches the top once, and its
+return stays at exactly 0 on every seed; its states stay in a narrow band around the bottom. Every bonus variant
+covers about 90\% of the state grid within 20k steps and learns to balance. With $\lambda = 1$, however, the agent
+keeps leaving the top to explore, so only 1/5 seeds count as solved by the end. The auto-tuned weight avoids this:
+$\alpha_2$ falls steadily from 1 to about $0.13$ as the model becomes confident, and all seeds end balancing. I had
+predicted that $\lambda = 0.1$ would behave like SAC; it does not. Even a small bonus is enough to find the reward
+here, and it converges as cleanly as the auto-tuned weight. The pilot showed the same failure mode for the fixed
+$\lambda = 1$ more sharply once actions cost reward: at $K = 0.1$ it reached a return of 146 and then fell to 18.
+
+\section{Is the uncertainty any good?}\label{sec:calib}
+The bonus can only be as good as the ensemble's uncertainty. Pendulum suits this question: its dynamics are
+deterministic, so all prediction error is model error, and any state can be set directly. Every 10k steps I build
+2,000 one-step transitions from uniformly random states and 10 episodes of the current policy, and measure
+(i)~Spearman $\rho$ between $I(s,a)$ and the squared error of the ensemble mean, and (ii)~a calibration curve of
+RMSE against the members' spread over 10 equal-count bins. A subtlety: even if members were exact posterior
+samples, the error of their mean would be about $\sqrt{(P+1)/(P-1)}$ times their spread ($1.73\times$ for $P=2$),
+so a small ensemble looks overconfident for purely statistical reasons. MaxInfoSAC was run with $P = 2, 5, 10$.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.5\linewidth]{../figures/fig6_uncertainty_rho.pdf}\hfill
+  \includegraphics[width=0.42\linewidth]{../figures/fig7_uncertainty_calibration.pdf}
+  \caption{\emph{Left:} Spearman $\rho$ between the bonus and the actual squared error (mean $\pm$ SE, 5 seeds).
+  \emph{Right:} calibration at 50k steps on random states; dashed lines show $\sqrt{(P+1)/(P-1)}$ times the spread.}
+  \label{fig:calib}
+\end{figure}
+
+\begin{table}[h]
+  \centering\small
+  \begin{tabular}{cccccc}
+    \toprule
+    $P$ & Final return & Solved & $\rho$, random states & $\rho$, on-policy & Final $\alpha_2$ \\
+    \midrule
+    2 & $153.1 \pm 0.8$ & 5/5 & $0.47 \pm 0.01$ & $0.31 \pm 0.02$ & $0.330 \pm 0.012$ \\
+    5 & $155.8 \pm 0.2$ & 5/5 & $0.61 \pm 0.01$ & $0.44 \pm 0.02$ & $0.132 \pm 0.005$ \\
+    10 & $155.9 \pm 0.3$ & 5/5 & $0.64 \pm 0.01$ & $0.42 \pm 0.04$ & $0.099 \pm 0.007$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{Ensemble size. $\rho$ is averaged over checkpoints from 20k steps on, then over seeds.}
+  \label{tab:calib}
+\end{table}
+
+\textbf{Results} (Figure~\ref{fig:calib}, Table~\ref{tab:calib}). The bonus clearly tracks the real error on
+random states ($\rho \approx 0.6$ for 5 and 10 members) and less well on the agent's own states ($\approx 0.4$),
+where errors are small and their ranking noisy. Two members rank errors worse ($0.47$), and 10 members add little
+over 5. The calibration curves show where the difference lies: with 2 members the error in the lowest-spread bins is
+about $30\times$ the spread, far more than the $1.73\times$ statistical factor, so the model is confidently wrong
+on some inputs. With 5 or 10 members the same region is slightly underconfident, and all sizes are about
+$2\times$ overconfident in the most uncertain bin. Despite this, 2 members still solve every seed. The noisier
+bonus mainly shows up in $\alpha_2$, which settles about $3\times$ higher: the information constraint does not relax
+as quickly when the bonus itself is noisy.
+
+\section{Discussion and limitations}
+The bandit results support the theorem's first term and suggest its second term is loose in this easy setting;
+directed and uniform exploration do not differ in 1-D, so a 2-D version would be the natural next test. On the
+pendulum, a directed bonus turns an impossible task for SAC into an easy one, and the auto-tuned weight removes
+the need to pick $\lambda$: the one fixed weight that was too large kept exploring at the cost of reward. The
+uncertainty behind the bonus is informative but far from calibrated, and small ensembles fail in a specific way,
+by being overconfident where they think they are sure, which matters less for exploration than one might expect.
+
+The main limitations are scale and scope: one small deterministic environment of my own instead of the paper's
+benchmarks, only $K = 0$ in the main runs, 5 seeds per method and 100k steps. Some details are my own choices
+because the paper does not state them: the loss and learning rate for $\alpha_2$, its initial value, the target
+policy's update rate, normalising the intrinsic reward by a running std, measuring $\sigma = 10^{-3}$ in
+standardised units, and a separate intrinsic critic in place of adding $\alpha_2 I$ inside one soft critic.
+
+\begin{thebibliography}{9}\small
+\bibitem{maxinforl} B.~Sukhija, S.~Coros, A.~Krause, P.~Abbeel, C.~Sferrazza. MaxInfoRL: Boosting exploration in
+reinforcement learning through information gain maximization. \emph{ICLR}, 2025.
+\bibitem{gpucb} N.~Srinivas, A.~Krause, S.~Kakade, M.~Seeger. Gaussian process optimization in the bandit setting:
+no regret and experimental design. \emph{ICML}, 2010.
+\bibitem{sac} T.~Haarnoja et al. Soft actor-critic algorithms and applications. arXiv:1812.05905, 2018.
+\bibitem{ensembles} B.~Lakshminarayanan, A.~Pritzel, C.~Blundell. Simple and scalable predictive uncertainty
+estimation using deep ensembles. \emph{NeurIPS}, 2017.
+\end{thebibliography}
+
+\end{document}

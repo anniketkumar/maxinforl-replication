@@ -31,6 +31,7 @@ scripts/   run_bandit.sh, run_phase2.sh (pilot | main K | ensemble K)
 results/   CSV logs and calibration files of the runs below (large .npz files are not committed)
 figures/   all figures, PNG + PDF
 tests/     unit tests
+report/    short write-up (report.pdf)
 ```
 
 ## Reproduce

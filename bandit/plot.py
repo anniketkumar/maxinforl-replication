@@ -57,9 +57,11 @@ def save(fig, out: Path, name: str) -> None:
 def figure1(runs: dict, out: Path, alpha: float = 0.333) -> None:
     """Cumulative regret vs t on log-log axes, mean +- SE over seeds."""
     fig, ax = plt.subplots(figsize=(5.5, 4))
-    t = np.arange(1, next(iter(runs.values())).shape[1] + 1)
+    T = next(iter(runs.values())).shape[1]
+    idx = np.unique(np.geomspace(1, T, 500).astype(int)) - 1  # log-spaced points keep the PDF small
+    t = idx + 1
     for algo, color in COLORS.items():
-        R = np.cumsum(runs[algo, alpha], axis=1)
+        R = np.cumsum(runs[algo, alpha], axis=1)[:, idx]
         mean, se = R.mean(0), R.std(0, ddof=1) / np.sqrt(len(R))
         ax.plot(t, mean, color=color, label=algo)
         ax.fill_between(t, np.maximum(mean - se, 1e-3), mean + se,
