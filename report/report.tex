@@ -36,8 +36,8 @@ it learns a model of the dynamics and rewards transitions where the model is unc
 informative. This report checks three things on problems small enough to run on a laptop or a free notebook:
 whether the regret theorem for the simplified bandit version shows up in simulation (Section~\ref{sec:bandit}),
 whether the bonus solves a control task where SAC fails (Section~\ref{sec:control}), and how good the uncertainty
-estimate behind the bonus actually is (Section~\ref{sec:calib}). Predictions for every experiment were written down
-before running it; the code, logs and all predictions are in the repository.
+estimate behind the bonus actually is (Section~\ref{sec:calib}). All but one of the predictions were written down
+before the runs; the code, logs and all predictions are in the repository.
 
 \section{Background}
 \textbf{MaxInfoRL.} An ensemble of $P$ networks predicts $(\Delta s, r)$ from $(s, a)$. With $\sigma_j^2(s,a)$ the
@@ -126,7 +126,9 @@ returns average at least 100 (balancing scores ${\approx}150$, swinging through 
 \end{table}
 
 \textbf{Results} (Figure~\ref{fig:control}, Table~\ref{tab:control}). SAC never reaches the top once, and its
-return stays at exactly 0 on every seed; its states stay in a narrow band around the bottom. Every bonus variant
+return stays at exactly 0 on every seed; its states stay in a narrow band around the bottom. This is not a broken
+agent: the same SAC on the original dense \texttt{Pendulum-v1} reaches a return of $-142$ after 30k steps
+(upright 88\% of the time, against about $-1600$ untrained). Every bonus variant
 covers about 90\% of the state grid within 20k steps and learns to balance. With $\lambda = 1$, however, the agent
 keeps leaving the top to explore, so only 1/5 seeds count as solved by the end. The auto-tuned weight avoids this:
 $\alpha_2$ falls steadily from 1 to about $0.13$ as the model becomes confident, and all seeds end balancing. I had
@@ -186,10 +188,12 @@ uncertainty behind the bonus is informative but far from calibrated, and small e
 by being overconfident where they think they are sure, which matters less for exploration than one might expect.
 
 The main limitations are scale and scope: one small deterministic environment of my own instead of the paper's
-benchmarks, only $K = 0$ in the main runs, 5 seeds per method and 100k steps. Some details are my own choices
-because the paper does not state them: the loss and learning rate for $\alpha_2$, its initial value, the target
-policy's update rate, normalising the intrinsic reward by a running std, measuring $\sigma = 10^{-3}$ in
-standardised units, and a separate intrinsic critic in place of adding $\alpha_2 I$ inside one soft critic.
+benchmarks, only $K = 0$ in the main runs, 5 seeds per method and 100k steps. The $\alpha_2$ loss and the target
+policy follow the paper's Lagrangian (its Eqs.~10--11), with $\bar\pi$ updated like a target critic. Some details are
+my own choices: the initial $\alpha_2 = 1$ and its learning rate, normalising the intrinsic reward by a running std,
+and measuring $\sigma = 10^{-3}$ in standardised units. One change is deliberate: a separate intrinsic critic instead
+of adding $\alpha_2 I$ inside one soft critic, which keeps the critics consistent while $\alpha_2$ changes (the
+paper's $\varepsilon$-MaxInfoRL variant also trains separate extrinsic and intrinsic critics).
 
 \begin{thebibliography}{9}\small
 \bibitem{maxinforl} B.~Sukhija, S.~Coros, A.~Krause, P.~Abbeel, C.~Sferrazza. MaxInfoRL: Boosting exploration in

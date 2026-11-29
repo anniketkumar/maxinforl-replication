@@ -100,6 +100,11 @@ Methods, all on the same SAC code (tanh-Gaussian actor, twin critics, auto-tuned
 100k environment steps, 5k random warm-up steps, 5 seeds. "Solved" means a mean evaluation return of at least 100
 over the last 3 evaluations (balancing scores about 150; swinging through the top scores 20–40).
 
+**SAC check.** On the original dense `Pendulum-v1` (random start, original reward) the same SAC reaches an
+evaluation return of −124 after 10k steps and −142 after 30k, with the pole upright 88% of the time (an untrained
+policy scores about −1,600; log in `results/phase2/sanity`). So SAC's zero on the sparse task is a failure to
+explore, not a broken agent.
+
 **Choosing K.** The rule, fixed before the pilot, was: the smallest K at which SAC fails on both seeds and the
 bonus succeeds. SAC never found the reward at any K, so K = 0.
 
@@ -186,11 +191,13 @@ Written down before the runs.
 ## Differences from the paper
 
 - One environment of my own (a sparse Gymnasium pendulum) instead of the paper's benchmark tasks, and only K = 0.
-- The paper's MaxInfoSAC puts α₂·I into a single soft critic, like the entropy term. Here the bonus has its own
-  critic Q_int and the actor uses Q_ext + α₂·Q_int. This is the same objective for a fixed weight, and keeps
-  the critics consistent when α₂ changes.
-- The paper gives the α₂ constraint but not its loss, learning rate, initial value or the target policy's update
-  rate. Here: loss α₂·(I_π − I_π̄), Adam with lr 3·10⁻⁴, α₂ starting at 1, Polyak τ = 0.005.
+- A deliberate change: the paper's MaxInfoSAC puts α₂·I into a single soft critic, like the entropy term. Here the
+  bonus has its own critic Q_int and the actor uses Q_ext + α₂·Q_int. This is the same objective for a fixed weight,
+  and keeps the critics consistent when α₂ changes. The paper's ε-MaxInfoRL variant (Section 3.1) also trains
+  separate extrinsic and intrinsic critics.
+- The α₂ update follows the paper's Lagrangian (Eqs. 10–11): the loss is α₂·(E_π[I] − E_π̄[I]), and the target
+  policy π̄ is updated like a target critic (Polyak, τ = 0.005). The initial value α₂ = 1 and its learning rate
+  (Adam, 3·10⁻⁴) are my choices.
 - The noise level σ = 10⁻³ is applied to standardised outputs, and the intrinsic reward is divided by a running
   std of the bonus (the paper normalises it without giving details).
 - Ensemble size (5 by default) and all other hyperparameters are my own choices; 100k steps per run.
