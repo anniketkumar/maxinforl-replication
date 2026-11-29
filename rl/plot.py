@@ -56,7 +56,7 @@ def save(fig, out: Path, name: str) -> None:
     plt.close(fig)
 
 
-def figure3(runs: dict, out: Path) -> None:
+def figure3(runs: dict, out: Path, tag: str = "") -> None:
     fig, ax = plt.subplots(figsize=(6, 4))
     for m, (label, color) in METHODS.items():
         steps = runs[m]["step"][0] / 1000
@@ -66,12 +66,12 @@ def figure3(runs: dict, out: Path) -> None:
         ax.plot(steps, mean, color=color, label=f"{label}  ({solved}/{len(ret)} solved)")
         ax.fill_between(steps, mean - se, mean + se, color=color, alpha=0.2, lw=0)
     ax.set(xlabel="env steps (thousands)", ylabel="evaluation return",
-           title="Sparse pendulum swing-up")
+           title="Sparse pendulum swing-up" + (f", {tag.strip('_').replace('K', 'K = ')}" if tag else ""))
     ax.legend(fontsize=8, loc="center right")
-    save(fig, out, "fig3_pendulum_returns")
+    save(fig, out, f"fig3_pendulum_returns{tag}")
 
 
-def figure4(results: Path, out: Path, frac: dict) -> None:
+def figure4(results: Path, out: Path, frac: dict, tag: str = "") -> None:
     fig, axes = plt.subplots(1, 2, figsize=(9, 3.8), sharey=True)
     for ax, m in zip(axes, ("sac", "auto")):
         obs = np.load(sorted(results.glob(f"{m}_K*_s0_obs.npz"))[0])["obs"]
@@ -84,10 +84,10 @@ def figure4(results: Path, out: Path, frac: dict) -> None:
     axes[0].set_ylabel("θ̇")
     fig.suptitle(f"States visited in the first {COVERAGE_STEPS // 1000}k steps "
                  f"(seed 0, log counts; % over seeds on a {GRID}×{GRID} grid)", fontsize=10)
-    save(fig, out, "fig4_pendulum_coverage")
+    save(fig, out, f"fig4_pendulum_coverage{tag}")
 
 
-def figure5(runs: dict, out: Path) -> None:
+def figure5(runs: dict, out: Path, tag: str = "") -> None:
     fig, ax = plt.subplots(figsize=(5.5, 3.8))
     steps = runs["auto"]["step"][0] / 1000
     a2 = runs["auto"]["alpha2"]
@@ -97,7 +97,7 @@ def figure5(runs: dict, out: Path) -> None:
     ax.set(xlabel="env steps (thousands)", ylabel="α₂", yscale="log",
            title="Auto-tuned bonus weight")
     ax.legend(fontsize=8)
-    save(fig, out, "fig5_pendulum_alpha2")
+    save(fig, out, f"fig5_pendulum_alpha2{tag}")
 
 
 def load_calibration(folders) -> dict:
@@ -175,6 +175,8 @@ def main() -> None:
     p.add_argument("--results", type=Path, default=Path("results/phase2/main"))
     p.add_argument("--ensemble", type=Path, default=Path("results/phase2/ensemble"))
     p.add_argument("--out", type=Path, default=Path("figures"))
+    p.add_argument("--tag", default="", help="suffix for figure names, e.g. _K0.1")
+    p.add_argument("--no-ensemble", action="store_true", help="skip Figures 6-7")
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -191,9 +193,11 @@ def main() -> None:
         print(f"{label:24s} {r_mean:8.1f} ± {r_se:5.1f} {solved:>4d}/{len(ret)} "
               f"{100 * frac[m][0]:8.1f} ± {100 * frac[m][1]:.1f}%")
 
-    figure3(runs, args.out)
-    figure4(args.results, args.out, frac)
-    figure5(runs, args.out)
+    figure3(runs, args.out, args.tag)
+    figure4(args.results, args.out, frac, args.tag)
+    figure5(runs, args.out, args.tag)
+    if args.no_ensemble:
+        return
 
     folders = (args.results, args.ensemble)
     calib = load_calibration(folders)

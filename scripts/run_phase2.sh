@@ -5,6 +5,7 @@
 #   scripts/run_phase2.sh ensemble K  # auto with 2 and 10 ensemble members, 5 seeds each
 # Runs go in parallel (JOBS, default: number of cores), spread over the GPUs if
 # there are any. Finished runs are skipped, so the script can be restarted.
+# Results go to results/phase2/<mode> unless OUT is set.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -40,7 +41,7 @@ jobs() {
   fi
 }
 
-OUT=results/phase2/$MODE
+OUT=${OUT:-results/phase2/$MODE}
 mkdir -p "$OUT/logs"
 echo "running $(jobs | wc -l) runs, $JOBS at a time, on ${GPUS:-0} GPU(s); logs in $OUT/logs"
 
