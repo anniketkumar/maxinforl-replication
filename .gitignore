@@ -6,7 +6,7 @@ __pycache__/
 venv/
 *.egg-info/
 
-# Raw run outputs (figures are kept)
+# Raw run outputs (figures and CSV logs are kept)
 results/**/*.npz
 results/**/*.pt
 
@@ -22,3 +22,6 @@ report/*.synctex.gz
 .vscode/
 .idea/
 .DS_Store
+
+# Per-run training logs
+results/**/logs/
