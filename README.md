@@ -242,6 +242,10 @@ Written down before the runs.
 - T. Haarnoja et al. *Soft Actor-Critic Algorithms and Applications.* 2018.
 - B. Lakshminarayanan, A. Pritzel, C. Blundell. *Simple and Scalable Predictive Uncertainty Estimation using Deep Ensembles.* NeurIPS 2017.
 
+## Acknowledgements
+
+I used Claude Code as a coding assistant while building this project.
+
 ## License
 
 MIT
