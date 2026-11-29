@@ -155,7 +155,7 @@ so it is a harder test of how the bonus weight is set. Same 20 runs, same settin
 | SAC + bonus, λ = 1 | 93.5 ± 23.0 | 1/5 | 15–20k steps |
 | MaxInfoSAC (auto α₂) | 150.4 ± 0.3 | 5/5 | 15k steps on every seed |
 
-SAC learns to apply no torque at all (return exactly 0: no reward, no cost). MaxInfoSAC again solves every seed
+SAC learns to apply almost no torque (return ≈ 0: no reward, a tiny cost). MaxInfoSAC again solves every seed
 and is the quickest to balance; α₂ follows the same decay as at K = 0 and ends at 0.133 ± 0.004. λ = 1 balances
 early, then falls back below a return of 20 at some point on all 5 seeds and never settles. λ = 0.1 also solves
 every seed, just 5–10k steps later. So the action cost confirms that a large fixed weight cannot settle, but it

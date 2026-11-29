@@ -137,7 +137,7 @@ here, and it converges as cleanly as the auto-tuned weight.
 
 \textbf{Extra run at $K = 0.1$.} After the main results I repeated all 20 runs with an action cost of $K = 0.1$
 (not part of the plan fixed in advance), where doing nothing is a local optimum and exploring costs reward. SAC
-learns to apply no torque (return exactly 0, 0/5 solved). MaxInfoSAC solves 5/5 (final return $150.4 \pm 0.3$),
+learns to apply almost no torque (return $\approx 0$, 0/5 solved). MaxInfoSAC solves 5/5 (final return $150.4 \pm 0.3$),
 reaching a return of 100 by 15k steps on every seed, and $\alpha_2$ again ends near $0.13$. $\lambda = 0.1$ also
 solves 5/5 ($146.8 \pm 1.9$), 5--10k steps later. $\lambda = 1$ balances within 20k steps but then falls back below
 a return of 20 on all five seeds, ending at $93.5 \pm 23.0$ (1/5 solved). The action cost thus confirms that a large
@@ -201,6 +201,8 @@ my own choices: the initial $\alpha_2 = 1$ and its learning rate, normalising th
 and measuring $\sigma = 10^{-3}$ in standardised units. One change is deliberate: a separate intrinsic critic instead
 of adding $\alpha_2 I$ inside one soft critic, which keeps the critics consistent while $\alpha_2$ changes (the
 paper's $\varepsilon$-MaxInfoRL variant also trains separate extrinsic and intrinsic critics).
+
+\paragraph{Acknowledgements.} I used Claude Code as a coding assistant while building this project.
 
 \begin{thebibliography}{9}\small
 \bibitem{maxinforl} B.~Sukhija, S.~Coros, A.~Krause, P.~Abbeel, C.~Sferrazza. MaxInfoRL: Boosting exploration in
